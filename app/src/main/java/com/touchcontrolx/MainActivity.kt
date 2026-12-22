@@ -9,6 +9,7 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.provider.Settings
 import android.view.Gravity
 import android.widget.Button
@@ -25,6 +26,7 @@ class MainActivity : Activity() {
     private lateinit var serviceStatus: TextView
     private lateinit var applyStatus: TextView
     private lateinit var diagnosticOutput: TextView
+    private lateinit var gameStatus: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -39,6 +41,11 @@ class MainActivity : Activity() {
         text("TOUCHCONTROL X",27f,true,Color.WHITE)
         text("ASSISTIVE CONTROL CENTER",12f,true,Color.rgb(112,170,255))
         text("Local-first controls • No analytics • No screen capture",13f,false,Color.LTGRAY)
+        section("GAME MODE")
+        gameStatus = text("",15f,true,Color.WHITE)
+        button("Start Game Mode — hide floating control") { startGameMode() }
+        button("End Game Mode — restore normal mode") { endGameMode() }
+        text("Manual Game Mode stops the overlay and leaves no TouchControl background service running while you play. Launch and close your game yourself. No app-usage monitoring permission is used.",12f,false,Color.LTGRAY)
         section("QUICK CONTROL")
         permissionStatus=text("",14f,true,Color.WHITE)
         serviceStatus=text("",14f,false,Color.LTGRAY)
@@ -79,6 +86,41 @@ class MainActivity : Activity() {
         diagnosticOutput=text("Diagnostics have not been run yet. Tap Run local diagnostics to see results here.",13f,false,Color.WHITE)
         text("All checks run locally. No screen content is read and no report is uploaded.",12f,false,Color.LTGRAY)
         refreshDiagnostics()
+    }
+
+    private fun startGameMode() {
+        runtime.edit().putBoolean("game_mode_active",true).putLong("game_mode_started_at",System.currentTimeMillis()).apply()
+        stopService(Intent(this,OverlayControlService::class.java))
+        refreshDiagnostics()
+        statusToast("Game Mode ON — floating service stopped")
+    }
+    private fun endGameMode() {
+        runtime.edit().putBoolean("game_mode_active",false).apply()
+        refreshDiagnostics()
+        statusToast("Game Mode OFF — start floating control when needed")
+    }
+
+    private fun thermalLabel(): String {
+        if (Build.VERSION.SDK_INT < 29) return "Unavailable"
+        return try {
+            val pm=getSystemService(POWER_SERVICE) as PowerManager
+            when(pm.currentThermalStatus) {
+                PowerManager.THERMAL_STATUS_NONE -> "Normal"
+                PowerManager.THERMAL_STATUS_LIGHT -> "Light"
+                PowerManager.THERMAL_STATUS_MODERATE -> "Moderate"
+                PowerManager.THERMAL_STATUS_SEVERE -> "Severe — throttling risk"
+                PowerManager.THERMAL_STATUS_CRITICAL -> "Critical — let device cool"
+                PowerManager.THERMAL_STATUS_EMERGENCY -> "Emergency"
+                PowerManager.THERMAL_STATUS_SHUTDOWN -> "Shutdown"
+                else -> "Unknown"
+            }
+        } catch (ex: Exception) { "Unavailable: " + ex.javaClass.simpleName }
+    }
+
+    private fun batteryLabel(): String {
+        val intent=registerReceiver(null,IntentFilter(Intent.ACTION_BATTERY_CHANGED)) ?: return "Unavailable"
+        val level=intent.getIntExtra("level",-1); val scale=intent.getIntExtra("scale",-1)
+        return if(level>=0 && scale>0) ((level*100)/scale).toString()+"%" else "Unavailable"
     }
 
     private fun section(label:String) { root.addView(TextView(this).apply { text=label; textSize=12f; setTextColor(Color.rgb(112,170,255)); setPadding(0,22,0,8); setTypeface(typeface,android.graphics.Typeface.BOLD) }) }
@@ -124,6 +166,9 @@ class MainActivity : Activity() {
         permissionStatus.text="Overlay permission: "+if(allowed)"GRANTED" else "NOT GRANTED"
         permissionStatus.setTextColor(if(allowed)Color.rgb(100,220,150) else Color.rgb(255,190,90))
         serviceStatus.text="Service last reported: "+if(running)"RUNNING" else "NOT RUNNING"
+        val game=runtime.getBoolean("game_mode_active",false)
+        gameStatus.text=if(game)"GAME MODE: ON — overlay should be stopped" else "GAME MODE: OFF"
+        gameStatus.setTextColor(if(game)Color.rgb(100,220,150) else Color.LTGRAY)
     }
 
     private fun buildDiagnostics():String {
@@ -148,6 +193,10 @@ class MainActivity : Activity() {
         checks += "INFO — Active Corners and system-wide touch injection are not implemented."
         checks += "INFO — Tracking sensitivity scales bubble dragging only."
         checks += "INFO — Sound feedback is a short beep on bubble interaction, not sound-action recognition."
+        checks += "INFO — Game Mode: " + if(runtime.getBoolean("game_mode_active",false)) "ON (overlay stopped)" else "OFF"
+        checks += "INFO — Thermal status: " + thermalLabel()
+        checks += "INFO — Battery level: " + batteryLabel()
+        checks += "INFO — No Usage Access, Accessibility, microphone, or screen-capture permission is requested."
         return "TOUCHCONTROL X — LOCAL DIAGNOSTICS\nAndroid ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}) • ${Build.MANUFACTURER} ${Build.MODEL}\n\n"+checks.joinToString("\n")+"\n\nLast error: "+if(error.isBlank())"None" else "$error — $detail"+"\nNo screen content accessed. No network upload."
     }
 
