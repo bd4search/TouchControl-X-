@@ -126,7 +126,7 @@ class MainActivity : Activity() {
         statusToast("Game Mode ON — floating service stopped")
     }
     private fun endGameMode() {
-        const restore = runtime.getBoolean("game_mode_was_running",false)
+        val restore = runtime.getBoolean("game_mode_was_running",false)
         runtime.edit().putBoolean("game_mode_active",false).putBoolean("game_mode_was_running",false).apply()
         if (restore && Settings.canDrawOverlays(this)) {
             val serviceIntent = Intent(this, OverlayControlService::class.java)
