@@ -39,7 +39,7 @@ class MainActivity : Activity() {
         addText("Assistive pointer controls", 15f, false)
         addText(
             "This build provides a floating control and pointer-based dwell settings. " +
-                "Dwell currently listens to a connected mouse pointer on Android 14 or newer. " +
+                "Dwell listens only to a connected mouse pointer on Android 14 or newer. " +
                 "It does not monitor ordinary finger touches or control other apps' touch input.",
             14f,
             false
@@ -51,11 +51,13 @@ class MainActivity : Activity() {
                 AlertDialog.Builder(this@MainActivity)
                     .setTitle("Accessibility disclosure")
                     .setMessage(
-                        "TouchControl X uses Android Accessibility to show its floating control " +
-                            "and, when enabled, perform a dwell click from a connected mouse pointer. " +
-                            "The app does not read screen text, collect screen contents, or send data " +
-                            "to a server. Pointer events used for dwell are processed on this device. " +
-                            "You choose whether to enable the service in Android Settings."
+                        "TouchControl X uses Android Accessibility to show its floating control. " +
+                            "If you explicitly enable pointer dwell, Android routes mouse motion events " +
+                            "to this service and those events are not passed on normally while capture is active. " +
+                            "After the selected dwell time, the app sends a click at the pointer position. " +
+                            "Turn pointer dwell off to stop requesting mouse events. The app does not read " +
+                            "screen text, collect screen contents, or send data to a server. You choose " +
+                            "whether to enable the service in Android Settings."
                     )
                     .setNegativeButton("Cancel", null)
                     .setPositiveButton("Open Settings") { _, _ ->
@@ -68,7 +70,7 @@ class MainActivity : Activity() {
 
         addText("DWELL CONTROL", 18f, true)
         val dwellSwitch = Switch(this).apply {
-            text = "Enable pointer dwell"
+            text = "Enable pointer dwell (mouse only)"
             isChecked = prefs.dwellEnabled
             setOnCheckedChangeListener { _, checked ->
                 prefs = prefs.copy(dwellEnabled = checked)
@@ -123,17 +125,17 @@ class MainActivity : Activity() {
         }
         addView(autoRevertSwitch)
 
-        addText("CURRENT IMPLEMENTATION LIMITS", 18f, true)
+        addText("NOT IMPLEMENTED YET", 18f, true)
         addText(
             "Active Corners, sound actions, custom multi-step gestures, and full touchscreen " +
-                "dwell are not implemented in this build. They will not be shown as working " +
+                "dwell are not implemented in this build. They will not be presented as working " +
                 "controls until their Android APIs and safety limits are verified.",
             14f,
             false
         )
         addText(
             "Dwell Time starts at 1.50 seconds, matching the value visible in your reference video. " +
-                "Other slider ranges are app-defined initial values, not claimed to be Apple's exact ranges.",
+                "Other slider ranges are app-defined initial values, not Apple's exact ranges.",
             13f,
             false
         )
