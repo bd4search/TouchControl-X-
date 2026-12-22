@@ -34,6 +34,7 @@ class OverlayControlService : Service() {
     private var panel:LinearLayout?=null
     private var bubbleParams:WindowManager.LayoutParams?=null
     private var receiver:BroadcastReceiver?=null
+    private var toneGenerator:ToneGenerator?=null
     private val prefs by lazy { getSharedPreferences("touchcontrol_settings",MODE_PRIVATE) }
     private val runtime by lazy { getSharedPreferences("touchcontrol_runtime",MODE_PRIVATE) }
     private val handler=Handler(Looper.getMainLooper())
@@ -55,6 +56,7 @@ class OverlayControlService : Service() {
     }
     override fun onStartCommand(intent:Intent?,flags:Int,startId:Int):Int {
         if(intent?.action==ACTION_STOP){stopSelf();return START_NOT_STICKY}
+        if(runtime.getBoolean("game_mode_active",false)){recordError("TCX-GAME-001","Game Mode is active; floating service start was blocked.");stopSelf();return START_NOT_STICKY}
         if(!Settings.canDrawOverlays(this)){recordError("TCX-001","Overlay permission missing");stopSelf();return START_NOT_STICKY}
         try{showBubble()}catch(e:SecurityException){recordError("TCX-002","Overlay permission denied at window attach");stopSelf()}catch(e:RuntimeException){recordError("TCX-003",e.javaClass.simpleName+": "+(e.message?: "window attach failed"));stopSelf()}
         return START_NOT_STICKY
@@ -133,7 +135,7 @@ class OverlayControlService : Service() {
     private fun applyBubbleSettings(){bubble?.let{applyStyle(it);it.requestLayout()}}
     private fun provideTapFeedback(v:View?){
         if(v!=null&&prefs.getBoolean("haptic_enabled",true))v.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
-        if(prefs.getBoolean("sound_enabled",false))try{val tone=ToneGenerator(AudioManager.STREAM_SYSTEM,45);tone.startTone(ToneGenerator.TONE_PROP_BEEP,70);handler.postDelayed({tone.release()},120L)}catch(_:RuntimeException){}
+        if(prefs.getBoolean("sound_enabled",false))try{if(toneGenerator==null)toneGenerator=ToneGenerator(AudioManager.STREAM_SYSTEM,45);toneGenerator?.startTone(ToneGenerator.TONE_PROP_BEEP,70)}catch(_:RuntimeException){recordError("TCX-AUDIO-001","Sound feedback could not start.")}
     }
     private fun togglePanel(){
         if(panel!=null){removePanel();return}
@@ -150,7 +152,7 @@ class OverlayControlService : Service() {
     private fun removePanel(){val old=panel?:return;panel=null;handler.removeCallbacks(revertRunnable);try{wm?.removeView(old)}catch(_:RuntimeException){}}
     private fun removeBubble(){val old=bubble?:return;bubble=null;handler.removeCallbacks(dwellRunnable);try{wm?.removeView(old)}catch(_:RuntimeException){}}
     override fun onDestroy(){
-        handler.removeCallbacksAndMessages(null);removePanel();removeBubble();wm=null
+        handler.removeCallbacksAndMessages(null);removePanel();removeBubble();try{toneGenerator?.release()}catch(_:RuntimeException){};toneGenerator=null;wm=null
         receiver?.let{try{unregisterReceiver(it)}catch(_:RuntimeException){}};receiver=null
         runtime.edit().putBoolean("service_running",false).apply()
         if(Build.VERSION.SDK_INT>=24)stopForeground(STOP_FOREGROUND_REMOVE) else @Suppress("DEPRECATION") stopForeground(true)
