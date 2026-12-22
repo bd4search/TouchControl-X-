@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">TouchControl X</string>
+    <string name="accessibility_description">TouchControl X floating accessibility controls.</string>
+</resources>
