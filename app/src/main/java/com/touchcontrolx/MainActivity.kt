@@ -1,6 +1,7 @@
 package com.touchcontrolx
 
 import android.app.Activity
+import android.app.NotificationManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
@@ -8,25 +9,28 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.app.NotificationManager
 import android.provider.Settings
 import android.view.Gravity
 import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
-import android.widget.Toast
 
 class MainActivity : Activity() {
     private val prefs by lazy { getSharedPreferences("touchcontrol_settings", MODE_PRIVATE) }
+    private val runtime by lazy { getSharedPreferences("touchcontrol_runtime", MODE_PRIVATE) }
     private lateinit var root: LinearLayout
     private lateinit var permissionStatus: TextView
     private lateinit var serviceStatus: TextView
+    private lateinit var applyStatus: TextView
+    private lateinit var diagnosticOutput: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(22,28,22,32); setBackgroundColor(Color.rgb(12,17,29)) }
-        setContentView(root); render()
+        setContentView(ScrollView(this).apply { addView(root) })
+        render()
     }
     override fun onResume() { super.onResume(); if (::root.isInitialized) refreshDiagnostics() }
 
@@ -36,16 +40,17 @@ class MainActivity : Activity() {
         text("ASSISTIVE CONTROL CENTER",12f,true,Color.rgb(112,170,255))
         text("Local-first controls • No analytics • No screen capture",13f,false,Color.LTGRAY)
         section("QUICK CONTROL")
-        permissionStatus=text("",14f,true,Color.WHITE); serviceStatus=text("",14f,false,Color.LTGRAY)
+        permissionStatus=text("",14f,true,Color.WHITE)
+        serviceStatus=text("",14f,false,Color.LTGRAY)
         button("Grant display-over-apps access") {
             if (!Settings.canDrawOverlays(this)) startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
-            else Toast.makeText(this,"Permission already allowed",Toast.LENGTH_SHORT).show()
+            else statusToast("Overlay permission is already granted")
         }
         button("Start floating control") {
-            if (!Settings.canDrawOverlays(this)) Toast.makeText(this,"Grant overlay access first",Toast.LENGTH_LONG).show()
-            else { val i=Intent(this,OverlayControlService::class.java); if(Build.VERSION.SDK_INT>=26) startForegroundService(i) else startService(i); Toast.makeText(this,"Start requested",Toast.LENGTH_SHORT).show() }
+            if (!Settings.canDrawOverlays(this)) statusToast("Grant display-over-apps access first")
+            else { val i=Intent(this,OverlayControlService::class.java); if(Build.VERSION.SDK_INT>=26) startForegroundService(i) else startService(i); applyStatus.text="START REQUEST SENT — checking service…"; permissionStatus.postDelayed({refreshDiagnostics()},700) }
         }
-        button("Stop floating control") { stopService(Intent(this,OverlayControlService::class.java)); refreshDiagnostics() }
+        button("Stop floating control") { stopService(Intent(this,OverlayControlService::class.java)); applyStatus.text="STOP REQUEST SENT"; permissionStatus.postDelayed({refreshDiagnostics()},500) }
 
         section("BUBBLE APPEARANCE")
         seekSetting("Bubble size","bubble_size",36,88,56," px")
@@ -54,6 +59,7 @@ class MainActivity : Activity() {
         toggleSetting("Sound feedback","sound_enabled",false)
         toggleSetting("Snap bubble to nearest edge","edge_snap",true)
         button("Apply settings now") { applySettings() }
+        applyStatus=text("Settings are saved locally. Press Apply settings now to confirm service update.",13f,true,Color.rgb(255,205,110))
 
         section("POINTER / DWELL")
         toggleSetting("Pointer dwell on floating bubble","dwell_enabled",false)
@@ -61,31 +67,32 @@ class MainActivity : Activity() {
         seekSetting("Movement tolerance","movement_tolerance",2,40,8," dp")
         seekSetting("Tracking sensitivity","tracking_sensitivity",1,100,50,"%")
         toggleSetting("Auto-revert: close menu after inactivity","auto_revert",true)
-        text("Dwell works only when a mouse/trackpad pointer hovers over the TouchControl X bubble. It does not click or control other apps.",12f,false,Color.LTGRAY)
+        text("Dwell works only with a mouse/trackpad pointer hovering over the TouchControl X bubble. It does not click or control other apps.",12f,false,Color.LTGRAY)
+        text("Tracking sensitivity scales bubble drag distance only; it does not change Android system touch sensitivity.",12f,false,Color.LTGRAY)
 
         section("ACTIVE CORNERS")
-        text("Global corner gestures are not enabled: Android overlay windows cannot safely pass every corner touch through to the app underneath. A corner shortcut will be added only with a reliable, user-consented interaction model.",13f,false,Color.LTGRAY)
+        text("Global corner gestures are not available in this overlay-only build. Android does not provide a safe general-purpose way for this app to capture corner gestures across other apps without broader accessibility behavior.",13f,false,Color.LTGRAY)
 
         section("DIAGNOSTICS CENTER")
-        button("Run local diagnostics") { refreshDiagnostics(); Toast.makeText(this,"Local checks refreshed",Toast.LENGTH_SHORT).show() }
+        button("Run local diagnostics") { runDiagnostics() }
         button("Copy diagnostics report") { copyDiagnostics() }
-        text("Checks overlay permission, foreground service state, notification permission/channel, saved settings and known platform limits. No network upload.",12f,false,Color.LTGRAY)
+        diagnosticOutput=text("Diagnostics have not been run yet. Tap Run local diagnostics to see results here.",13f,false,Color.WHITE)
+        text("All checks run locally. No screen content is read and no report is uploaded.",12f,false,Color.LTGRAY)
         refreshDiagnostics()
     }
 
     private fun section(label:String) { root.addView(TextView(this).apply { text=label; textSize=12f; setTextColor(Color.rgb(112,170,255)); setPadding(0,22,0,8); setTypeface(typeface,android.graphics.Typeface.BOLD) }) }
     private fun text(value:String,size:Float,bold:Boolean,color:Int):TextView = TextView(this).apply { text=value; textSize=size; setTextColor(color); if(bold)setTypeface(typeface,android.graphics.Typeface.BOLD); setPadding(0,7,0,7); root.addView(this) }
     private fun button(label:String,action:()->Unit) { root.addView(Button(this).apply { text=label; isAllCaps=false; setOnClickListener { action() } }) }
+    private fun statusToast(message:String) { android.widget.Toast.makeText(this,message,android.widget.Toast.LENGTH_SHORT).show() }
+
     private fun seekSetting(label:String,key:String,min:Int,max:Int,fallback:Int,suffix:String) {
         val initial=prefs.getInt(key,fallback).coerceIn(min,max)
         val valueText=text("$label: $initial$suffix",14f,false,Color.WHITE)
         root.addView(SeekBar(this).apply {
             this.max=max-min; progress=initial-min
             setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(seekBar:SeekBar?,progress:Int,fromUser:Boolean) {
-                    val v=progress+min; valueText.text="$label: $v$suffix"
-                    if(fromUser) prefs.edit().putInt(key,v).apply()
-                }
+                override fun onProgressChanged(seekBar:SeekBar?,progress:Int,fromUser:Boolean) { val v=progress+min; valueText.text="$label: $v$suffix"; if(fromUser)prefs.edit().putInt(key,v).apply() }
                 override fun onStartTrackingTouch(seekBar:SeekBar?) {}
                 override fun onStopTrackingTouch(seekBar:SeekBar?) { applySettings() }
             })
@@ -97,41 +104,64 @@ class MainActivity : Activity() {
         val toggle=android.widget.Switch(this).apply { isChecked=prefs.getBoolean(key,fallback); setOnCheckedChangeListener { _,checked -> prefs.edit().putBoolean(key,checked).apply(); applySettings() } }
         row.addView(labelView,LinearLayout.LayoutParams(0,-2,1f)); row.addView(toggle); root.addView(row)
     }
-    private fun applySettings() { sendBroadcast(Intent(ACTION_APPLY_SETTINGS).setPackage(packageName)) }
+
+    private fun applySettings() {
+        if (!::applyStatus.isInitialized) return
+        if (runtime.getBoolean("service_running",false)) {
+            sendBroadcast(Intent(OverlayControlService.ACTION_APPLY_SETTINGS).setPackage(packageName))
+            applyStatus.text="APPLY SENT ✓ — preferences saved and update broadcast sent to the running service. Verify the bubble visually."
+            applyStatus.setTextColor(Color.rgb(100,220,150))
+        } else {
+            applyStatus.text="SAVED LOCALLY ✓ — floating service is stopped. Start floating control to activate these settings."
+            applyStatus.setTextColor(Color.rgb(255,205,110))
+        }
+    }
+
     private fun refreshDiagnostics() {
         if(!::permissionStatus.isInitialized)return
         val allowed=Settings.canDrawOverlays(this)
-        val running=getSharedPreferences("touchcontrol_runtime",MODE_PRIVATE).getBoolean("service_running",false)
+        val running=runtime.getBoolean("service_running",false)
         permissionStatus.text="Overlay permission: "+if(allowed)"GRANTED" else "NOT GRANTED"
         permissionStatus.setTextColor(if(allowed)Color.rgb(100,220,150) else Color.rgb(255,190,90))
-        serviceStatus.text="Service last reported: "+if(running)"RUNNING" else "NOT RUNNING / NOT CONFIRMED"
+        serviceStatus.text="Service last reported: "+if(running)"RUNNING" else "NOT RUNNING"
+    }
+
+    private fun buildDiagnostics():String {
+        val allowed=Settings.canDrawOverlays(this)
+        val running=runtime.getBoolean("service_running",false)
+        val error=runtime.getString("last_error","")?:""
+        val detail=runtime.getString("last_error_detail","")?:""
+        val channelEnabled=if(Build.VERSION.SDK_INT>=26) {
+            val nm=getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+            val channel=nm.getNotificationChannel("touchcontrol_floating")
+            channel==null || channel.importance!=NotificationManager.IMPORTANCE_NONE
+        } else true
+        val checks=mutableListOf<String>()
+        checks += if(allowed)"PASS — Overlay permission granted" else "FAIL — Overlay permission missing. Grant display-over-apps access above."
+        checks += if(running)"PASS — Service reports RUNNING" else "WARN — Service is stopped. Grant overlay permission, then press Start floating control."
+        checks += if(channelEnabled)"PASS — Notification channel is not blocked" else "FAIL — Floating notification channel is blocked. Enable it in Android app notification settings."
+        checks += if(error.isBlank())"PASS — No service error recorded" else "FAIL — $error: $detail"
+        checks += if(prefs.getInt("bubble_size",56) in 36..88)"PASS — Bubble size value valid" else "FAIL — Bubble size outside supported range"
+        checks += if(prefs.getInt("bubble_opacity",96) in 20..100)"PASS — Bubble opacity value valid" else "FAIL — Bubble opacity outside supported range"
+        checks += if(prefs.getInt("dwell_ms",1500) in 500..4000)"PASS — Dwell time value valid" else "FAIL — Dwell time outside supported range"
+        checks += "INFO — Dwell is mouse/trackpad hover on the bubble only."
+        checks += "INFO — Active Corners and system-wide touch injection are not implemented."
+        checks += "INFO — Tracking sensitivity scales bubble dragging only."
+        checks += "INFO — Sound feedback is a short beep on bubble interaction, not sound-action recognition."
+        return "TOUCHCONTROL X — LOCAL DIAGNOSTICS\nAndroid ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}) • ${Build.MANUFACTURER} ${Build.MODEL}\n\n"+checks.joinToString("\n")+"\n\nLast error: "+if(error.isBlank())"None" else "$error — $detail"+"\nNo screen content accessed. No network upload."
+    }
+
+    private fun runDiagnostics() {
+        diagnosticOutput.text=buildDiagnostics()
+        refreshDiagnostics()
+        statusToast("Diagnostics complete — results are shown below")
     }
     private fun copyDiagnostics() {
-        val allowed=Settings.canDrawOverlays(this)
-        val running=getSharedPreferences("touchcontrol_runtime",MODE_PRIVATE).getBoolean("service_running",false)
-        val rt=getSharedPreferences("touchcontrol_runtime",MODE_PRIVATE)
-        val lastError=rt.getString("last_error","") ?: ""
-        val errorDetail=rt.getString("last_error_detail","") ?: ""
-        val channelEnabled=if(Build.VERSION.SDK_INT>=26) { val nm=getSystemService(NOTIFICATION_SERVICE) as NotificationManager; nm.getNotificationChannel("touchcontrol_floating")?.importance != NotificationManager.IMPORTANCE_NONE } else true
-        val report="""TouchControl X Diagnostics
-Android: ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})
-Manufacturer: ${Build.MANUFACTURER}; Model: ${Build.MODEL}
-Overlay permission: ${if(allowed)"GRANTED" else "NOT GRANTED"}
-Service last reported: ${if(running)"RUNNING" else "NOT RUNNING / NOT CONFIRMED"}
-Notification channel enabled: ${channelEnabled}
-Last error code: ${if(lastError.isBlank())"NONE RECORDED" else lastError}
-Last error detail: ${if(errorDetail.isBlank())"None" else errorDetail}
-Bubble size: ${prefs.getInt("bubble_size",56)}; opacity: ${prefs.getInt("bubble_opacity",96)}
-Edge snap: ${prefs.getBoolean("edge_snap",true)}
-Dwell: ${prefs.getBoolean("dwell_enabled",false)}; dwell ms: ${prefs.getInt("dwell_ms",1500)}
-Movement tolerance dp: ${prefs.getInt("movement_tolerance",8)}
-Auto-revert: ${prefs.getBoolean("auto_revert",true)}
-Haptics: ${prefs.getBoolean("haptic_enabled",true)}; sound: ${prefs.getBoolean("sound_enabled",false)}
-Limitations: global hot-corners and system-wide touch injection are not supported by this overlay-only build.
-No screen content or personal data is included."""
-        val cb=getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
-        cb.setPrimaryClip(ClipData.newPlainText("TouchControl X diagnostics",report))
-        Toast.makeText(this,"Diagnostics copied",Toast.LENGTH_SHORT).show()
+        val report=buildDiagnostics()
+        (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("TouchControl X diagnostics",report))
+        if(::diagnosticOutput.isInitialized)diagnosticOutput.text=report
+        statusToast("Diagnostics report copied")
     }
+
     companion object { const val ACTION_APPLY_SETTINGS="com.touchcontrolx.APPLY_SETTINGS" }
 }
