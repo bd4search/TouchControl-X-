@@ -8,6 +8,7 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.app.NotificationManager
 import android.provider.Settings
 import android.view.Gravity
 import android.widget.Button
@@ -108,11 +109,18 @@ class MainActivity : Activity() {
     private fun copyDiagnostics() {
         val allowed=Settings.canDrawOverlays(this)
         val running=getSharedPreferences("touchcontrol_runtime",MODE_PRIVATE).getBoolean("service_running",false)
+        val rt=getSharedPreferences("touchcontrol_runtime",MODE_PRIVATE)
+        val lastError=rt.getString("last_error","") ?: ""
+        val errorDetail=rt.getString("last_error_detail","") ?: ""
+        val channelEnabled=if(Build.VERSION.SDK_INT>=26) { val nm=getSystemService(NOTIFICATION_SERVICE) as NotificationManager; nm.getNotificationChannel("touchcontrol_floating")?.importance != NotificationManager.IMPORTANCE_NONE } else true
         val report="""TouchControl X Diagnostics
 Android: ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})
 Manufacturer: ${Build.MANUFACTURER}; Model: ${Build.MODEL}
 Overlay permission: ${if(allowed)"GRANTED" else "NOT GRANTED"}
 Service last reported: ${if(running)"RUNNING" else "NOT RUNNING / NOT CONFIRMED"}
+Notification channel enabled: ${channelEnabled}
+Last error code: ${if(lastError.isBlank())"NONE RECORDED" else lastError}
+Last error detail: ${if(errorDetail.isBlank())"None" else errorDetail}
 Bubble size: ${prefs.getInt("bubble_size",56)}; opacity: ${prefs.getInt("bubble_opacity",96)}
 Edge snap: ${prefs.getBoolean("edge_snap",true)}
 Dwell: ${prefs.getBoolean("dwell_enabled",false)}; dwell ms: ${prefs.getInt("dwell_ms",1500)}
