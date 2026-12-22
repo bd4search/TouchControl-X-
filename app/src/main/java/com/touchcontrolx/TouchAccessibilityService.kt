@@ -1,32 +1,56 @@
 package com.touchcontrolx
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
 import android.graphics.Color
+import android.graphics.Path
 import android.graphics.PixelFormat
+import android.hardware.input.InputManager
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.view.Gravity
+import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
-import kotlin.math.abs
+import kotlin.math.hypot
 
 class TouchAccessibilityService : AccessibilityService() {
-
     private var windowManager: WindowManager? = null
     private var bubble: TextView? = null
     private var panel: LinearLayout? = null
+    private val handler = Handler(Looper.getMainLooper())
+
+    private var pointerX = 0f
+    private var pointerY = 0f
+    private var dwellRunnable: Runnable? = null
+    private var dwellFired = false
+    private var hasPointerPosition = false
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
+
+        // Android 14+: listen only to a connected mouse source.
+        // Finger touchscreen input is deliberately not requested.
+        if (Build.VERSION.SDK_INT >= 34) {
+            try {
+                val info = serviceInfo
+                info.setMotionEventSources(InputDevice.SOURCE_MOUSE)
+                serviceInfo = info
+            } catch (_: RuntimeException) {
+                // The floating menu remains available if pointer events are unsupported.
+            }
+        }
+
         try {
             showBubble()
-        } catch (_: SecurityException) {
-            stopSelfSafely()
         } catch (_: RuntimeException) {
-            stopSelfSafely()
+            disableSelf()
         }
     }
 
@@ -46,7 +70,6 @@ class TouchAccessibilityService : AccessibilityService() {
 
     private fun showBubble() {
         if (bubble != null) return
-
         val view = TextView(this).apply {
             text = "TC"
             textSize = 17f
@@ -54,49 +77,9 @@ class TouchAccessibilityService : AccessibilityService() {
             gravity = Gravity.CENTER
             setBackgroundColor(Color.rgb(35, 90, 180))
             setPadding(20, 16, 20, 16)
+            setOnClickListener { togglePanel() }
         }
-
         val params = createLayoutParams(20, 250)
-        var downX = 0f
-        var downY = 0f
-        var startX = 0
-        var startY = 0
-        var moved = false
-
-        view.setOnTouchListener { v, event ->
-            when (event.action) {
-                MotionEvent.ACTION_DOWN -> {
-                    downX = event.rawX
-                    downY = event.rawY
-                    startX = params.x
-                    startY = params.y
-                    moved = false
-                    true
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    val dx = (event.rawX - downX).toInt()
-                    val dy = (event.rawY - downY).toInt()
-                    if (abs(dx) > 8 || abs(dy) > 8) moved = true
-                    if (moved) {
-                        params.x = (startX + dx).coerceAtLeast(0)
-                        params.y = (startY + dy).coerceAtLeast(0)
-                        try {
-                            windowManager?.updateViewLayout(v, params)
-                        } catch (_: RuntimeException) {
-                            removeBubble()
-                        }
-                    }
-                    true
-                }
-                MotionEvent.ACTION_UP -> {
-                    if (!moved) togglePanel()
-                    true
-                }
-                MotionEvent.ACTION_CANCEL -> true
-                else -> false
-            }
-        }
-
         windowManager?.addView(view, params)
         bubble = view
     }
@@ -112,26 +95,26 @@ class TouchAccessibilityService : AccessibilityService() {
             setPadding(20, 16, 20, 16)
             setBackgroundColor(Color.rgb(30, 35, 48))
         }
-
         val heading = TextView(this).apply {
             text = "TOUCHCONTROL X"
             textSize = 18f
             setTextColor(Color.WHITE)
-            setPadding(8, 8, 8, 16)
+            setPadding(8, 8, 8, 12)
         }
-
         val status = TextView(this).apply {
-            text = "Accessibility Service: ACTIVE"
+            text = if (Build.VERSION.SDK_INT >= 34) {
+                "Pointer dwell: mouse input only"
+            } else {
+                "Pointer dwell requires Android 14+"
+            }
             textSize = 13f
-            setTextColor(Color.GREEN)
+            setTextColor(Color.WHITE)
             setPadding(8, 8, 8, 8)
         }
-
         val close = Button(this).apply {
             text = "Close Menu"
             setOnClickListener { removePanel() }
         }
-
         menu.addView(heading)
         menu.addView(status)
         menu.addView(close)
@@ -139,49 +122,125 @@ class TouchAccessibilityService : AccessibilityService() {
         try {
             windowManager?.addView(menu, createLayoutParams(100, 350))
             panel = menu
-        } catch (_: SecurityException) {
-            removePanel()
         } catch (_: RuntimeException) {
-            removePanel()
+            panel = null
         }
     }
 
+    override fun onMotionEvent(event: MotionEvent) {
+        if (Build.VERSION.SDK_INT < 34 || !event.isFromSource(InputDevice.SOURCE_MOUSE)) return
+
+        when (event.actionMasked) {
+            MotionEvent.ACTION_HOVER_ENTER,
+            MotionEvent.ACTION_HOVER_MOVE,
+            MotionEvent.ACTION_MOVE -> handlePointerMove(event.rawX, event.rawY)
+
+            MotionEvent.ACTION_HOVER_EXIT,
+            MotionEvent.ACTION_CANCEL,
+            MotionEvent.ACTION_UP -> {
+                cancelDwell()
+                hasPointerPosition = false
+            }
+        }
+    }
+
+    private fun handlePointerMove(x: Float, y: Float) {
+        val settings = TouchPreferences.load(this)
+        if (!settings.dwellEnabled) {
+            cancelDwell()
+            hasPointerPosition = false
+            return
+        }
+
+        if (!hasPointerPosition) {
+            pointerX = x
+            pointerY = y
+            hasPointerPosition = true
+            dwellFired = false
+            scheduleDwell(settings.dwellMillis)
+            return
+        }
+
+        val distance = hypot(x - pointerX, y - pointerY)
+        val density = resources.displayMetrics.density
+        val sensitivityFactor = 1.5f - (settings.trackingSensitivity / 100f)
+        val tolerancePx = settings.movementToleranceDp * density * sensitivityFactor
+
+        if (distance > tolerancePx) {
+            pointerX = x
+            pointerY = y
+            if (!dwellFired || settings.autoRevert) {
+                dwellFired = false
+                scheduleDwell(settings.dwellMillis)
+            }
+        }
+    }
+
+    private fun scheduleDwell(delayMs: Int) {
+        cancelDwell()
+        val task = Runnable {
+            val settings = TouchPreferences.load(this)
+            if (!settings.dwellEnabled || !hasPointerPosition || dwellFired) return@Runnable
+            dwellFired = true
+            dispatchDwellClick(pointerX, pointerY)
+        }
+        dwellRunnable = task
+        handler.postDelayed(task, delayMs.toLong())
+    }
+
+    private fun dispatchDwellClick(x: Float, y: Float) {
+        val path = Path().apply { moveTo(x, y) }
+        val stroke = GestureDescription.StrokeDescription(path, 0, 80)
+        val gesture = GestureDescription.Builder().addStroke(stroke).build()
+        dispatchGesture(gesture, object : GestureResultCallback() {
+            override fun onCompleted(gestureDescription: GestureDescription?) {
+                // A successful dwell click remains local to this device.
+            }
+
+            override fun onCancelled(gestureDescription: GestureDescription?) {
+                // Android may cancel injected gestures when another gesture is active.
+            }
+        }, handler)
+    }
+
+    private fun cancelDwell() {
+        dwellRunnable?.let { handler.removeCallbacks(it) }
+        dwellRunnable = null
+    }
+
     private fun removePanel() {
-        val oldPanel = panel ?: return
+        val old = panel ?: return
         panel = null
         try {
-            windowManager?.removeView(oldPanel)
+            windowManager?.removeView(old)
         } catch (_: RuntimeException) {
-            // View may already have been removed.
+            // Already removed by the system.
         }
     }
 
     private fun removeBubble() {
-        val oldBubble = bubble ?: return
+        val old = bubble ?: return
         bubble = null
         try {
-            windowManager?.removeView(oldBubble)
+            windowManager?.removeView(old)
         } catch (_: RuntimeException) {
-            // View may already have been removed.
+            // Already removed by the system.
         }
     }
 
-    private fun stopSelfSafely() {
-        removePanel()
-        removeBubble()
-        disableSelf()
-    }
-
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // Events are not inspected or stored.
+        // Accessibility event contents are intentionally not inspected or stored.
     }
 
     override fun onInterrupt() {
+        cancelDwell()
         removePanel()
         removeBubble()
     }
 
     override fun onDestroy() {
+        cancelDwell()
+        handler.removeCallbacksAndMessages(null)
         removePanel()
         removeBubble()
         windowManager = null
