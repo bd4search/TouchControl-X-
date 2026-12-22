@@ -4,7 +4,7 @@ import android.content.Context
 import android.content.Intent
 
 data class TouchPreferences(
-    val dwellEnabled: Boolean = true,
+    val dwellEnabled: Boolean = false,
     val dwellMillis: Int = 1500,
     val movementToleranceDp: Int = 12,
     val trackingSensitivity: Int = 50,
@@ -17,7 +17,7 @@ data class TouchPreferences(
         fun load(context: Context): TouchPreferences {
             val p = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
             return TouchPreferences(
-                dwellEnabled = p.getBoolean("dwell_enabled", true),
+                dwellEnabled = p.getBoolean("dwell_enabled", false),
                 dwellMillis = p.getInt("dwell_ms", 1500).coerceIn(500, 5000),
                 movementToleranceDp = p.getInt("movement_tolerance_dp", 12).coerceIn(2, 80),
                 trackingSensitivity = p.getInt("tracking_sensitivity", 50).coerceIn(1, 100),
