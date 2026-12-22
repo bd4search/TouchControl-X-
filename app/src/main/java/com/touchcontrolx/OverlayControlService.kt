@@ -38,6 +38,8 @@ class OverlayControlService : Service() {
     private val runtime by lazy { getSharedPreferences("touchcontrol_runtime",MODE_PRIVATE) }
     private val handler=Handler(Looper.getMainLooper())
     private var dwellArmed=false
+    private var hoverX=0f
+    private var hoverY=0f
     private val dwellRunnable=Runnable { if(dwellArmed && prefs.getBoolean("dwell_enabled",false)) { dwellArmed=false; provideTapFeedback(bubble); togglePanel() } }
     private val revertRunnable=Runnable { removePanel() }
 
@@ -47,7 +49,7 @@ class OverlayControlService : Service() {
         startForeground(NOTIFICATION_ID,notification())
         wm=getSystemService(WINDOW_SERVICE) as WindowManager
         runtime.edit().putBoolean("service_running",true).putString("last_error","").apply()
-        receiver=object:BroadcastReceiver(){ override fun onReceive(c:Context?,i:Intent?){ applyBubbleSettings() } }
+        receiver=object:BroadcastReceiver(){ override fun onReceive(c:Context?,i:Intent?){ applyBubbleSettings(); sendBroadcast(Intent(ACTION_SETTINGS_APPLIED).setPackage(packageName)) } }
         val f=IntentFilter(ACTION_APPLY_SETTINGS)
         if(Build.VERSION.SDK_INT>=33) registerReceiver(receiver,f,Context.RECEIVER_NOT_EXPORTED) else @Suppress("DEPRECATION") registerReceiver(receiver,f)
     }
@@ -90,10 +92,21 @@ class OverlayControlService : Service() {
         }
         v.setOnHoverListener{_,e->
             when(e.actionMasked){
-                MotionEvent.ACTION_HOVER_ENTER,MotionEvent.ACTION_HOVER_MOVE->{
+                MotionEvent.ACTION_HOVER_ENTER->{
+                    hoverX=e.x;hoverY=e.y
                     if(prefs.getBoolean("dwell_enabled",false)){
                         handler.removeCallbacks(dwellRunnable);dwellArmed=true
                         handler.postDelayed(dwellRunnable,prefs.getInt("dwell_ms",1500).coerceIn(500,4000).toLong())
+                    };true
+                }
+                MotionEvent.ACTION_HOVER_MOVE->{
+                    val threshold=dp(prefs.getInt("movement_tolerance",8).coerceIn(2,40)).toFloat()
+                    if(abs(e.x-hoverX)>threshold || abs(e.y-hoverY)>threshold){
+                        hoverX=e.x;hoverY=e.y
+                        if(prefs.getBoolean("dwell_enabled",false)){
+                            handler.removeCallbacks(dwellRunnable);dwellArmed=true
+                            handler.postDelayed(dwellRunnable,prefs.getInt("dwell_ms",1500).coerceIn(500,4000).toLong())
+                        }
                     };true
                 }
                 MotionEvent.ACTION_HOVER_EXIT->{handler.removeCallbacks(dwellRunnable);dwellArmed=false;true}
@@ -120,7 +133,7 @@ class OverlayControlService : Service() {
     private fun applyBubbleSettings(){bubble?.let{applyStyle(it);it.requestLayout()}}
     private fun provideTapFeedback(v:View?){
         if(v!=null&&prefs.getBoolean("haptic_enabled",true))v.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
-        if(prefs.getBoolean("sound_enabled",false))try{ToneGenerator(AudioManager.STREAM_SYSTEM,45).startTone(ToneGenerator.TONE_PROP_BEEP,70)}catch(_:RuntimeException){}
+        if(prefs.getBoolean("sound_enabled",false))try{val tone=ToneGenerator(AudioManager.STREAM_SYSTEM,45);tone.startTone(ToneGenerator.TONE_PROP_BEEP,70);handler.postDelayed({tone.release()},120L)}catch(_:RuntimeException){}
     }
     private fun togglePanel(){
         if(panel!=null){removePanel();return}
@@ -144,5 +157,5 @@ class OverlayControlService : Service() {
         super.onDestroy()
     }
     override fun onBind(intent:Intent?):IBinder?=null
-    companion object{const val ACTION_APPLY_SETTINGS="com.touchcontrolx.APPLY_SETTINGS";private const val CHANNEL_ID="touchcontrol_floating";private const val NOTIFICATION_ID=2401;private const val ACTION_STOP="com.touchcontrolx.action.STOP_OVERLAY"}
+    companion object{const val ACTION_APPLY_SETTINGS="com.touchcontrolx.APPLY_SETTINGS";const val ACTION_SETTINGS_APPLIED="com.touchcontrolx.SETTINGS_APPLIED";private const val CHANNEL_ID="touchcontrol_floating";private const val NOTIFICATION_ID=2401;private const val ACTION_STOP="com.touchcontrolx.action.STOP_OVERLAY"}
 }
