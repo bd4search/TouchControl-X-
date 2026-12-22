@@ -1,6 +1,7 @@
 package com.touchcontrolx
 
 import android.content.Context
+import android.content.Intent
 
 data class TouchPreferences(
     val dwellEnabled: Boolean = true,
@@ -10,6 +11,7 @@ data class TouchPreferences(
     val autoRevert: Boolean = true
 ) {
     companion object {
+        const val ACTION_SETTINGS_CHANGED = "com.touchcontrolx.ACTION_SETTINGS_CHANGED"
         private const val FILE = "touch_control_preferences"
 
         fun load(context: Context): TouchPreferences {
@@ -31,6 +33,9 @@ data class TouchPreferences(
                 .putInt("tracking_sensitivity", value.trackingSensitivity.coerceIn(1, 100))
                 .putBoolean("auto_revert", value.autoRevert)
                 .apply()
+            context.sendBroadcast(
+                Intent(ACTION_SETTINGS_CHANGED).setPackage(context.packageName)
+            )
         }
     }
 }
