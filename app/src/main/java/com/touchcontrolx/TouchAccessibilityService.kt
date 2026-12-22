@@ -2,6 +2,10 @@ package com.touchcontrolx
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Color
 import android.graphics.Path
 import android.graphics.PixelFormat
@@ -30,27 +34,56 @@ class TouchAccessibilityService : AccessibilityService() {
     private var dwellRunnable: Runnable? = null
     private var dwellFired = false
     private var hasPointerPosition = false
+    private var receiverRegistered = false
+
+    private val settingsReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            applyMotionSourceConfig()
+            if (!TouchPreferences.load(this@TouchAccessibilityService).dwellEnabled) {
+                cancelDwell()
+                hasPointerPosition = false
+                dwellFired = false
+            }
+        }
+    }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
-
-        // Android 14+: listen only to a connected mouse source.
-        // Finger touchscreen input is deliberately not requested.
-        if (Build.VERSION.SDK_INT >= 34) {
-            try {
-                val info = serviceInfo
-                info.setMotionEventSources(InputDevice.SOURCE_MOUSE)
-                serviceInfo = info
-            } catch (_: RuntimeException) {
-                // The floating menu remains available if pointer events are unsupported.
-            }
-        }
+        registerSettingsReceiver()
+        applyMotionSourceConfig()
 
         try {
             showBubble()
         } catch (_: RuntimeException) {
             disableSelf()
+        }
+    }
+
+    private fun registerSettingsReceiver() {
+        if (receiverRegistered) return
+        val filter = IntentFilter(TouchPreferences.ACTION_SETTINGS_CHANGED)
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(settingsReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("DEPRECATION")
+            registerReceiver(settingsReceiver, filter)
+        }
+        receiverRegistered = true
+    }
+
+    private fun applyMotionSourceConfig() {
+        if (Build.VERSION.SDK_INT < 34) return
+        try {
+            val info = serviceInfo
+            val enabled = TouchPreferences.load(this).dwellEnabled
+            // Mouse input is captured only while the user explicitly enables dwell.
+            info.setMotionEventSources(
+                if (enabled) InputDevice.SOURCE_MOUSE else 0
+            )
+            serviceInfo = info
+        } catch (_: RuntimeException) {
+            // The floating menu remains available if pointer events are unsupported.
         }
     }
 
@@ -79,8 +112,7 @@ class TouchAccessibilityService : AccessibilityService() {
             setPadding(20, 16, 20, 16)
             setOnClickListener { togglePanel() }
         }
-        val params = createLayoutParams(20, 250)
-        windowManager?.addView(view, params)
+        windowManager?.addView(view, createLayoutParams(20, 250))
         bubble = view
     }
 
@@ -140,6 +172,7 @@ class TouchAccessibilityService : AccessibilityService() {
             MotionEvent.ACTION_UP -> {
                 cancelDwell()
                 hasPointerPosition = false
+                dwellFired = false
             }
         }
     }
@@ -193,13 +226,8 @@ class TouchAccessibilityService : AccessibilityService() {
         val stroke = GestureDescription.StrokeDescription(path, 0, 80)
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
         dispatchGesture(gesture, object : GestureResultCallback() {
-            override fun onCompleted(gestureDescription: GestureDescription?) {
-                // A successful dwell click remains local to this device.
-            }
-
-            override fun onCancelled(gestureDescription: GestureDescription?) {
-                // Android may cancel injected gestures when another gesture is active.
-            }
+            override fun onCompleted(gestureDescription: GestureDescription?) = Unit
+            override fun onCancelled(gestureDescription: GestureDescription?) = Unit
         }, handler)
     }
 
@@ -241,6 +269,14 @@ class TouchAccessibilityService : AccessibilityService() {
     override fun onDestroy() {
         cancelDwell()
         handler.removeCallbacksAndMessages(null)
+        if (receiverRegistered) {
+            try {
+                unregisterReceiver(settingsReceiver)
+            } catch (_: IllegalArgumentException) {
+                // Receiver already unregistered.
+            }
+            receiverRegistered = false
+        }
         removePanel()
         removeBubble()
         windowManager = null
