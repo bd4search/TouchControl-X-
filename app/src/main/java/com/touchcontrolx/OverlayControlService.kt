@@ -48,7 +48,7 @@ class OverlayControlService : Service() {
         wm=getSystemService(WINDOW_SERVICE) as WindowManager
         runtime.edit().putBoolean("service_running",true).putString("last_error","").apply()
         receiver=object:BroadcastReceiver(){ override fun onReceive(c:Context?,i:Intent?){ applyBubbleSettings() } }
-        val f=IntentFilter(MainActivity.ACTION_APPLY_SETTINGS)
+        val f=IntentFilter(ACTION_APPLY_SETTINGS)
         if(Build.VERSION.SDK_INT>=33) registerReceiver(receiver,f,Context.RECEIVER_NOT_EXPORTED) else @Suppress("DEPRECATION") registerReceiver(receiver,f)
     }
     override fun onStartCommand(intent:Intent?,flags:Int,startId:Int):Int {
@@ -76,7 +76,7 @@ class OverlayControlService : Service() {
             when(event.actionMasked){
                 MotionEvent.ACTION_DOWN->{handler.removeCallbacks(dwellRunnable);dwellArmed=false;downX=event.rawX;downY=event.rawY;startX=p.x;startY=p.y;moved=false;true}
                 MotionEvent.ACTION_MOVE->{
-                    val dx=(event.rawX-downX).toInt();val dy=(event.rawY-downY).toInt()
+                    val sensitivity=prefs.getInt("tracking_sensitivity",50).coerceIn(1,100)/100f\n                    val dx=((event.rawX-downX)*sensitivity).toInt();val dy=((event.rawY-downY)*sensitivity).toInt()
                     val tolerance=dp(prefs.getInt("movement_tolerance",8).coerceIn(2,40))
                     if(abs(dx)>tolerance||abs(dy)>tolerance)moved=true
                     if(moved){p.x=(startX+dx).coerceAtLeast(0);p.y=(startY+dy).coerceAtLeast(0);try{wm?.updateViewLayout(view,p)}catch(e:RuntimeException){recordError("TCX-004","Bubble move failed: "+(e.message?:e.javaClass.simpleName))}}
@@ -143,5 +143,5 @@ class OverlayControlService : Service() {
         super.onDestroy()
     }
     override fun onBind(intent:Intent?):IBinder?=null
-    companion object{private const val CHANNEL_ID="touchcontrol_floating";private const val NOTIFICATION_ID=2401;private const val ACTION_STOP="com.touchcontrolx.action.STOP_OVERLAY"}
+    companion object{const val ACTION_APPLY_SETTINGS="com.touchcontrolx.APPLY_SETTINGS";private const val CHANNEL_ID="touchcontrol_floating";private const val NOTIFICATION_ID=2401;private const val ACTION_STOP="com.touchcontrolx.action.STOP_OVERLAY"}
 }
