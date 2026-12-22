@@ -2,6 +2,8 @@ package com.touchcontrolx
 
 import android.app.Activity
 import android.app.NotificationManager
+import android.content.BroadcastReceiver
+import android.content.IntentFilter
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
@@ -27,6 +29,7 @@ class MainActivity : Activity() {
     private lateinit var applyStatus: TextView
     private lateinit var diagnosticOutput: TextView
     private var appliedReceiver: BroadcastReceiver? = null
+    private var receiverRegistered = false
     private lateinit var gameStatus: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -35,7 +38,33 @@ class MainActivity : Activity() {
         setContentView(ScrollView(this).apply { addView(root) })
         render()
     }
-    override fun onResume() { super.onResume(); if (::root.isInitialized) refreshDiagnostics() }
+    override fun onResume() {
+        super.onResume()
+        if (!receiverRegistered) {
+            appliedReceiver = object : BroadcastReceiver() {
+                override fun onReceive(context: android.content.Context?, intent: Intent?) {
+                    if (intent?.action == OverlayControlService.ACTION_SETTINGS_APPLIED && ::applyStatus.isInitialized) {
+                        applyStatus.text = "APPLIED ✓ — the running service acknowledged the settings update."
+                        applyStatus.setTextColor(Color.rgb(100,220,150))
+                    }
+                }
+            }
+            val filter = IntentFilter(OverlayControlService.ACTION_SETTINGS_APPLIED)
+            if (Build.VERSION.SDK_INT >= 33) registerReceiver(appliedReceiver, filter, RECEIVER_NOT_EXPORTED)
+            else @Suppress("DEPRECATION") registerReceiver(appliedReceiver, filter)
+            receiverRegistered = true
+        }
+        if (::root.isInitialized) refreshDiagnostics()
+    }
+
+    override fun onPause() {
+        if (receiverRegistered) {
+            try { unregisterReceiver(appliedReceiver) } catch (_: RuntimeException) {}
+            receiverRegistered = false
+            appliedReceiver = null
+        }
+        super.onPause()
+    }
 
     private fun render() {
         root.removeAllViews()
@@ -55,7 +84,8 @@ class MainActivity : Activity() {
             else statusToast("Overlay permission is already granted")
         }
         button("Start floating control") {
-            if (!Settings.canDrawOverlays(this)) statusToast("Grant display-over-apps access first")
+            if (runtime.getBoolean("game_mode_active",false)) statusToast("End Game Mode before starting the floating control")
+            else if (!Settings.canDrawOverlays(this)) statusToast("Grant display-over-apps access first")
             else { val i=Intent(this,OverlayControlService::class.java); if(Build.VERSION.SDK_INT>=26) startForegroundService(i) else startService(i); applyStatus.text="START REQUEST SENT — checking service…"; permissionStatus.postDelayed({refreshDiagnostics()},700) }
         }
         button("Stop floating control") { stopService(Intent(this,OverlayControlService::class.java)); applyStatus.text="STOP REQUEST SENT"; permissionStatus.postDelayed({refreshDiagnostics()},500) }
@@ -152,7 +182,7 @@ class MainActivity : Activity() {
         if (!::applyStatus.isInitialized) return
         if (runtime.getBoolean("service_running",false)) {
             sendBroadcast(Intent(OverlayControlService.ACTION_APPLY_SETTINGS).setPackage(packageName))
-            applyStatus.text="APPLY SENT ✓ — preferences saved and update broadcast sent to the running service. Verify the bubble visually."
+            applyStatus.text="WAITING… — settings saved; waiting for the running service to acknowledge the update."
             applyStatus.setTextColor(Color.rgb(100,220,150))
         } else {
             applyStatus.text="SAVED LOCALLY ✓ — floating service is stopped. Start floating control to activate these settings."
@@ -194,7 +224,8 @@ class MainActivity : Activity() {
         checks += "INFO — Active Corners and system-wide touch injection are not implemented."
         checks += "INFO — Tracking sensitivity scales bubble dragging only."
         checks += "INFO — Sound feedback is a short beep on bubble interaction, not sound-action recognition."
-        checks += "INFO — Game Mode: " + if(runtime.getBoolean("game_mode_active",false)) "ON (overlay stopped)" else "OFF"
+        val gameMode = runtime.getBoolean("game_mode_active",false)
+        checks += if (gameMode && !running) "PASS — Game Mode active and floating service stopped" else if (gameMode && running) "FAIL — Game Mode is active but floating service still reports running" else "INFO — Game Mode OFF"
         checks += "INFO — Thermal status: " + thermalLabel()
         checks += "INFO — Battery level: " + batteryLabel()
         checks += "INFO — No Usage Access, Accessibility, microphone, or screen-capture permission is requested."
