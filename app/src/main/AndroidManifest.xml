@@ -6,6 +6,8 @@
 
     <application
         android:allowBackup="false"
+        android:icon="@drawable/ic_touchcontrol_launcher"
+        android:roundIcon="@drawable/ic_touchcontrol_launcher"
         android:label="TouchControl X"
         android:theme="@android:style/Theme.Material.Light.NoActionBar"
         android:supportsRtl="true">
