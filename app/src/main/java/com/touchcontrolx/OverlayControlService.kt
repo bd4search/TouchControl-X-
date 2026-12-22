@@ -76,7 +76,8 @@ class OverlayControlService : Service() {
             when(event.actionMasked){
                 MotionEvent.ACTION_DOWN->{handler.removeCallbacks(dwellRunnable);dwellArmed=false;downX=event.rawX;downY=event.rawY;startX=p.x;startY=p.y;moved=false;true}
                 MotionEvent.ACTION_MOVE->{
-                    val sensitivity=prefs.getInt("tracking_sensitivity",50).coerceIn(1,100)/100f\n                    val dx=((event.rawX-downX)*sensitivity).toInt();val dy=((event.rawY-downY)*sensitivity).toInt()
+                    val sensitivity=prefs.getInt("tracking_sensitivity",50).coerceIn(1,100)/100f
+                    val dx=((event.rawX-downX)*sensitivity).toInt();val dy=((event.rawY-downY)*sensitivity).toInt()
                     val tolerance=dp(prefs.getInt("movement_tolerance",8).coerceIn(2,40))
                     if(abs(dx)>tolerance||abs(dy)>tolerance)moved=true
                     if(moved){p.x=(startX+dx).coerceAtLeast(0);p.y=(startY+dy).coerceAtLeast(0);try{wm?.updateViewLayout(view,p)}catch(e:RuntimeException){recordError("TCX-004","Bubble move failed: "+(e.message?:e.javaClass.simpleName))}}
