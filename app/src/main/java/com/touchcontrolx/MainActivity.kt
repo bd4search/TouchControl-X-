@@ -26,6 +26,7 @@ class MainActivity : Activity() {
     private lateinit var serviceStatus: TextView
     private lateinit var applyStatus: TextView
     private lateinit var diagnosticOutput: TextView
+    private var appliedReceiver: BroadcastReceiver? = null
     private lateinit var gameStatus: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
