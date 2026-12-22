@@ -120,15 +120,22 @@ class MainActivity : Activity() {
     }
 
     private fun startGameMode() {
-        runtime.edit().putBoolean("game_mode_active",true).putLong("game_mode_started_at",System.currentTimeMillis()).apply()
+        runtime.edit().putBoolean("game_mode_was_running",runtime.getBoolean("service_running",false)).putBoolean("game_mode_active",true).putLong("game_mode_started_at",System.currentTimeMillis()).apply()
         stopService(Intent(this,OverlayControlService::class.java))
         refreshDiagnostics()
         statusToast("Game Mode ON — floating service stopped")
     }
     private fun endGameMode() {
-        runtime.edit().putBoolean("game_mode_active",false).apply()
+        const restore = runtime.getBoolean("game_mode_was_running",false)
+        runtime.edit().putBoolean("game_mode_active",false).putBoolean("game_mode_was_running",false).apply()
+        if (restore && Settings.canDrawOverlays(this)) {
+            val serviceIntent = Intent(this, OverlayControlService::class.java)
+            if (Build.VERSION.SDK_INT >= 26) startForegroundService(serviceIntent) else startService(serviceIntent)
+            statusToast("Game Mode OFF — restoring floating control")
+        } else {
+            statusToast("Game Mode OFF — floating control remains stopped")
+        }
         refreshDiagnostics()
-        statusToast("Game Mode OFF — start floating control when needed")
     }
 
     private fun thermalLabel(): String {
